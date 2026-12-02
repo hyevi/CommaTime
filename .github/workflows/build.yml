@@ -17,6 +17,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Find project
+        id: prep
+        run: |
+          if [ -f package.json ] && [ -f capacitor.config.json ]; then
+            dir="."
+          elif [ -f CommaTime.zip ]; then
+            rm -rf unpacked
+            unzip -q CommaTime.zip -d unpacked
+            pkg=$(find unpacked -name package.json -not -path '*/node_modules/*' | head -n 1)
+            if [ -z "$pkg" ]; then
+              echo "::error::В CommaTime.zip не найден package.json"
+              exit 1
+            fi
+            dir=$(dirname "$pkg")
+          else
+            echo "::error::В репозитории нет проекта. Загрузи в корень CommaTime.zip (одним файлом) или все файлы проекта из архива."
+            exit 1
+          fi
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "Директория проекта: $dir"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -29,22 +50,26 @@ jobs:
           java-version: 17
 
       - name: Install npm dependencies
+        working-directory: ${{ steps.prep.outputs.dir }}
         run: npm install
 
       - name: Add Android platform (generated on first run)
+        working-directory: ${{ steps.prep.outputs.dir }}
         run: |
           if [ ! -d android ]; then
             npx cap add android
           fi
 
-      - name: Inject native auto-tracking code
+      - name: Inject native auto-tracking code and icons
+        working-directory: ${{ steps.prep.outputs.dir }}
         run: python3 native/patch_android.py android
 
       - name: Sync web assets into Android project
+        working-directory: ${{ steps.prep.outputs.dir }}
         run: npx cap sync android
 
       - name: Build debug APK
-        working-directory: android
+        working-directory: ${{ steps.prep.outputs.dir }}/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
@@ -53,6 +78,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CommaTime-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.prep.outputs.dir }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
